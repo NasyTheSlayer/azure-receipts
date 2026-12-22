@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+.azurite
+*.tsbuildinfo
+*.log
+.DS_Store

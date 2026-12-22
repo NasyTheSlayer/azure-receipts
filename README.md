@@ -1,15 +1,31 @@
 # Чеки витрат
 
-Навчальний проєкт для практики з Azure: витрата з назвою, сумою та фото чека.
+Full-stack застосунок для обліку витрат: користувач додає чек із назвою, сумою та фото, переглядає список і видаляє зайве. Розгорнутий в Azure, деплой виконує GitHub Actions.
+
+> Навчальний проєкт. Входу немає: API доступний усім, хто знає адресу, тому не завантажуйте справжні чеки.
+
+## Технології
 
 | Частина | Технологія | Сервіс Azure |
 |---|---|---|
-| `frontend/` | React, TypeScript, MUI | Static Web Apps |
-| `backend/` | NestJS, TypeORM | App Service |
+| `frontend/` | React, TypeScript, Vite, MUI | Static Web Apps |
+| `backend/` | NestJS, TypeScript, TypeORM | App Service |
 | База даних | PostgreSQL | Azure Database for PostgreSQL |
 | Фото | `@azure/storage-blob` | Blob Storage |
 
-> У застосунку немає входу: після деплою API доступний усім, хто знає адресу. Не завантажуйте справжні чеки.
+## Архітектура
+
+```mermaid
+flowchart LR
+  Browser["Браузер (React)"] -->|REST| API["API (NestJS)"]
+  API -->|"назва, сума, ім'я фото"| DB[("PostgreSQL")]
+  API -->|файли фото| Blob[("Blob Storage")]
+```
+
+- Контейнер із фото закритий: браузер отримує їх лише через API.
+- Тип фото визначається за вмістом файлу, а не за тим, що заявив клієнт.
+- Якщо запис у базу не вдався, завантажене фото видаляється.
+- Схема бази змінюється лише через міграції, вони запускаються під час старту API.
 
 ## Локальний запуск
 
@@ -46,77 +62,43 @@ cd frontend && npm run dev
 | GET | `/api/receipts/:id/photo` | Фото чека |
 | DELETE | `/api/receipts/:id` | Видалити чек і фото |
 
-## Деплой через Azure Portal
+Сума зберігається в копійках. Фото: JPG, PNG або WebP до 5 МБ.
 
-Відкрийте https://portal.azure.com. Усі ресурси створюйте в одній Resource Group `receipts-rg` і в одному регіоні. Назви кнопок можуть трохи відрізнятися.
+## Перевірки
 
-Перед початком створіть сповіщення: **Cost Management → Budgets → Add**. Воно попереджає про витрати, але не зупиняє їх.
-
-### 1. Сховище для фото
-
-1. **Storage accounts → Create**: Resource group `receipts-rg` (Create new), Redundancy **LRS**.
-2. Після створення: **Security + networking → Access keys → Connection string → Show**. Він знадобиться на кроці 4.
-
-### 2. База даних
-
-1. **Azure Database for PostgreSQL flexible servers → Create**, Workload type **Development**. Перевірте ціну перед створенням.
-2. Authentication: **PostgreSQL authentication**, задайте логін і пароль.
-3. Networking: **Public access** і дозвіл на доступ із сервісів Azure. Це спрощення для навчання, у продакшні беруть приватну мережу.
-4. Після створення: **Databases → Add** → `receipts`.
-
-Рядок підключення (спецсимволи в паролі треба закодувати, наприклад `@` → `%40`):
-
-```text
-postgresql://LOGIN:PASSWORD@SERVER.postgres.database.azure.com:5432/receipts?sslmode=verify-full
+```bash
+cd backend && npm run lint && npm test && npm run build
 ```
 
-### 3. API
+```bash
+cd frontend && npm run lint && npm run build
+```
 
-**App Services → Create → Web App**:
+## Деплой
 
-- Publish **Code**, Runtime stack **Node 24 LTS**, Operating System **Linux**
-- Pricing plan **Free F1**
-- вкладка Deployment: Continuous deployment **Disable** (workflow вже є в репозиторії), Basic authentication **Enable** (потрібна для publish profile)
+Після push у `main` запускається workflow для тієї частини, яка змінилася. Його також можна запустити вручну на вкладці **Actions**.
 
-### 4. Налаштування API
+| Workflow | Кроки |
+|---|---|
+| `deploy-backend.yml` | lint → тести → build → App Service |
+| `deploy-frontend.yml` | lint → build → Static Web Apps |
 
-У створеному Web App:
+**GitHub → Settings → Secrets and variables → Actions:**
 
-1. **Settings → Environment variables → App settings**:
-
-   | Name | Value |
-   |---|---|
-   | `DATABASE_URL` | рядок із кроку 2 |
-   | `AZURE_STORAGE_CONNECTION_STRING` | рядок із кроку 1 |
-   | `AZURE_STORAGE_CONTAINER` | `receipts` |
-   | `FRONTEND_URL` | адреса з кроку 5, без `/` в кінці |
-
-   `PORT` додавати не треба, його задає Azure.
-2. **Settings → Configuration → Startup Command**: `node dist/main.js`
-
-### 5. Фронтенд
-
-**Static Web Apps → Create**: Plan type **Free**, Deployment source **Other**. Скопіюйте URL з Overview у `FRONTEND_URL` з кроку 4.
-
-### 6. GitHub
-
-**Settings → Secrets and variables → Actions** у репозиторії:
-
-| Тип | Name | Value |
+| Тип | Name | Значення |
 |---|---|---|
-| Variable | `AZURE_WEBAPP_NAME` | назва Web App |
-| Variable | `VITE_API_URL` | адреса API, наприклад `https://....azurewebsites.net`, без `/` в кінці |
-| Secret | `AZURE_WEBAPP_PUBLISH_PROFILE` | вміст файлу з Web App → Overview → **Download publish profile** |
-| Secret | `AZURE_STATIC_WEB_APPS_API_TOKEN` | Static Web App → Overview → **Manage deployment token** |
+| Variable | `AZURE_WEBAPP_NAME` | Назва Web App |
+| Variable | `VITE_API_URL` | Адреса API без `/` в кінці |
+| Secret | `AZURE_WEBAPP_PUBLISH_PROFILE` | Publish profile Web App |
+| Secret | `AZURE_STATIC_WEB_APPS_API_TOKEN` | Deployment token Static Web App |
 
-Потім **Actions → Deploy backend → Run workflow** і те саме для **Deploy frontend**. Надалі деплой запускається після push у `main`.
+**Azure → Web App → Environment variables:**
 
-### Якщо щось не працює
+| Name | Значення |
+|---|---|
+| `DATABASE_URL` | Рядок підключення до PostgreSQL |
+| `AZURE_STORAGE_CONNECTION_STRING` | Рядок підключення до сховища |
+| `AZURE_STORAGE_CONTAINER` | Назва контейнера для фото |
+| `FRONTEND_URL` | Адреса фронтенду без `/` в кінці, для CORS |
 
-- **Логи API**: Web App → Monitoring → **Log stream**.
-- **Помилка CORS у браузері**: `FRONTEND_URL` не збігається з адресою фронтенду.
-- **API не стартує**: перевірте `DATABASE_URL` і доступ до бази в Networking.
-
-### Прибрати за собою
-
-**Resource groups → `receipts-rg` → Delete resource group**. Це безповоротно видаляє всі ресурси проєкту, включно з базою і фото.
+Startup Command: `node dist/main.js`.
